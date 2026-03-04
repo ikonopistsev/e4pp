@@ -34,20 +34,19 @@ if (E4PP_BUILD_EXAMPLES)
     add_subdirectory(example)
 endif()
 
-# Installation
-# ------------
-include(GNUInstallDirs)
+# Installation only when this project is configured standalone.
+if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    include(GNUInstallDirs)
 
-# Install the library
-install(TARGETS e4pp 
-    EXPORT e4ppTargets 
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} 
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    install(TARGETS e4pp
+        EXPORT e4ppTargets
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 
-# Install the headers
-install(
-    DIRECTORY include/
-    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
-)
+    install(
+        DIRECTORY include/
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    )
 
-include(CPack)
+    include(CPack)
+endif()
