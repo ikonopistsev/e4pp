@@ -34,23 +34,37 @@ static auto inline std_timestamp_output() {
 struct output final
 {
     using output_type = std::function<std::ostream&(std::ostream&)>;
-    output_type stream{detail::std_output()};
+
     bool verbose{false};
+    // стримы
     std::ostream* outptr{&std::cout};
     std::ostream* errptr{outptr};
-    
+    std::ostream *traceptr{outptr};
+    // способ их извлечения (можно добавлять там форматирование, например, timestamp)
+    output_type cerr_stream{detail::std_output()};
+    output_type cout_stream{detail::std_output()};
+    output_type trace_stream{detail::std_output()};
+
     std::ostream& cerr() 
     {
-        assert(outptr);
-        return stream(*outptr);
+        assert(errptr);
+        return cerr_stream(*errptr);
     };
 
     std::ostream& cout() 
     {
-        assert(errptr);
-        return stream(*errptr);
+        assert(outptr);
+        return cout_stream(*outptr);
     };
 
+private:    
+    std::ostream& tout()
+    {
+        assert(traceptr);
+        return trace_stream(*traceptr);
+    };
+
+public:
     template<class F>
     void do_trace(F fn) noexcept
     {
@@ -69,7 +83,7 @@ struct output final
     void trace(F fn) noexcept
     {
         do_trace([&]{
-            cout() << fn() << std::endl;
+            tout() << fn() << std::endl;
         });
     }
 };
