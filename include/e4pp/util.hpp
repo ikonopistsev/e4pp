@@ -57,7 +57,6 @@ struct output final
         return cout_stream(*outptr);
     };
 
-private:    
     std::ostream& tout()
     {
         assert(traceptr);
