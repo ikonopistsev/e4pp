@@ -344,6 +344,8 @@ inline auto proxy_call(request_fun& fn)
     return std::make_pair(&fn,
         [](evhttp_request *req, void *arg){
             assert(arg);
+            if (!req)
+                return;
             auto fn = static_cast<request_fun*>(arg);
             try {
                 (*fn)(request_ref{req});
@@ -358,6 +360,8 @@ inline auto proxy_call(request_fun& fn, request_err_fun& err_fn)
     return std::make_tuple(&fn, &err_fn,
         [](evhttp_request *req, void *arg){
             assert(arg);
+            if (!req)
+                return;
             auto pair = static_cast<std::tuple<request_fun*, request_err_fun*>*>(arg);
             auto fn = std::get<0>(*pair);
             auto err_fn = std::get<1>(*pair);
@@ -390,19 +394,11 @@ struct request_fn final
     err_fn_type error_fn_{};
     T& self_;
 
-    void set(fn_type fn) noexcept
-    {
-        fn_ = fn;
-    }
-
-    void set(err_fn_type fn) noexcept
-    {
-        error_fn_ = fn;
-    }
-
     void call(request_ptr req) noexcept
     {
         assert(fn_);
+        if (!req)
+            return;
         try {
             (self_.*fn_)(request_ref{req});
         } 
@@ -449,7 +445,7 @@ request create_request(request_fn<T>& cb)
 }
 
 // Helper functions for creating requests
-static inline request create_request(detail::request_native_fn fn, void *arg)
+request create_request(detail::request_native_fn fn, void *arg)
 {
     return request{+fn, arg};
 }

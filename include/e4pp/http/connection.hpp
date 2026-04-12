@@ -273,11 +273,11 @@ public:
         return evhttp_connection_get_bufferevent(assert_handle());
     }
 
-    // Get buffer_event as ref wrapper
-    auto buffer_event_ref() const noexcept
-    {
-        return e4pp::buffer_event_ref{buffer_event()};
-    }
+    // // Get buffer_event as ref wrapper
+    // auto buffer_event_ref() const noexcept
+    // {
+    //     return e4pp::buffer_event_ref{buffer_event()};
+    // }
 
     void on_close(detail::connection_native_fn fn, void *arg)
     {
@@ -314,28 +314,6 @@ public:
         enum evhttp_cmd_type type, const char *uri)
     {
         make_request(req.release(), type, uri);
-    }
-
-    void set_connect_timeout(const timeval& tv) noexcept
-    {
-        evhttp_connection_set_connect_timeout_tv(assert_handle(), &tv);
-    }
-
-    template<class Rep, class Period>
-    void set_connect_timeout(std::chrono::duration<Rep, Period> timeout) noexcept
-    {
-        set_connect_timeout(make_timeval(timeout));
-    }    
-    
-    void set_read_timeout(const timeval& tv) noexcept
-    {
-        evhttp_connection_set_read_timeout_tv(assert_handle(), &tv);
-    }
-
-    template<class Rep, class Period>
-    void set_read_timeout(std::chrono::duration<Rep, Period> timeout) noexcept
-    {
-        set_read_timeout(make_timeval(timeout));
     }
 };
 

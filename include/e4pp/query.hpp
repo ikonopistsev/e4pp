@@ -200,31 +200,29 @@ public:
     }
 
 private:
-    template<class Fn1, class... Rest>
-    static auto make_tuple_pairs(std::string_view key1, Fn1&& fn1, Rest&&... rest)
+    template<class... Pairs>
+    static auto make_tuple_pairs(std::string_view key1, auto&& fn1, auto&&... rest)
     {
         if constexpr (sizeof...(rest) == 0) {
-            return std::make_tuple(
-                std::make_pair(key1, std::forward<Fn1>(fn1)));
+            return std::make_tuple(std::make_pair(key1, std::forward<decltype(fn1)>(fn1)));
         } else {
-            auto current_pair =
-                std::make_pair(key1, std::forward<Fn1>(fn1));
-            auto rest_tuple = make_tuple_pairs(std::forward<Rest>(rest)...);
+            auto current_pair = std::make_pair(key1, std::forward<decltype(fn1)>(fn1));
+            auto rest_tuple = make_tuple_pairs(std::forward<decltype(rest)>(rest)...);
             return std::tuple_cat(std::make_tuple(current_pair), rest_tuple);
         }
     }
 
 public:
     template<class ...Args>
-    static auto make(Args&&... args) 
+    static auto make(Args... args)
     {
         constexpr auto count = sizeof...(args);
         static_assert(!(count % 2), "Arguments must come in key-value pairs");
-        
+
         if constexpr (count == 0) {
             return std::tuple<>{};
         } else {
-            return make_tuple_pairs(std::forward<Args>(args)...);
+            return make_tuple_pairs(args...);
         }
     }
 };

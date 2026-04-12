@@ -1,400 +1,323 @@
 #pragma once
 
 #include "e4pp/bev.hpp"
-#include "e4pp/buffer.hpp"
+#include "e4pp/transport.hpp"
+#include "e4pp/functional.hpp"
 #include <functional>
-#include <string>
-#include <mutex>
+#include <utility>
+#include <type_traits>
 
 namespace e4pp {
-namespace detail {
 
-struct buffer_event_base
+// --- std::function-based handler for buffer events ---
+
+struct bev_fun
 {
-    virtual buffer_event_ptr release() noexcept = 0;
-    virtual buffer_event_ptr handle() const noexcept = 0;
-    virtual ~buffer_event_base() = default;
+    std::function<void(short)> on_event{};
+    std::function<void(buffer_ref)> on_read{};
+    std::function<void()> on_write{};
+};
 
-    auto output_handle() const noexcept
+// proxy_call overload for bev_fun
+// Returns tuple: (arg, event_cb, read_cb, write_cb)
+// Same order as proxy_call(event_fn<T>&)
+inline auto proxy_call(bev_fun& fn)
+{
+    return std::make_tuple(&fn,
+        [](struct bufferevent*, short what, void *arg){
+            assert(arg);
+            try {
+                if (auto& f = static_cast<bev_fun*>(arg)->on_event)
+                    f(what);
+            }
+            catch (...)
+            {   }
+        },
+        [](struct bufferevent* bev, void *arg){
+            assert(arg);
+            try {
+                if (auto& f = static_cast<bev_fun*>(arg)->on_read)
+                    f(buffer_ref(bufferevent_get_input(bev)));
+            }
+            catch (...)
+            {   }
+        },
+        [](struct bufferevent*, void *arg){
+            assert(arg);
+            try {
+                if (auto& f = static_cast<bev_fun*>(arg)->on_write)
+                    f();
+            }
+            catch (...)
+            {   }
+        });
+}
+
+// --- basic_buffer_event ---
+
+template<class H, class T = tcp_transport>
+class basic_buffer_event;
+
+using buffer_event = basic_buffer_event<bev_fun>;
+
+template<class H, class T>
+class basic_buffer_event final
+    : bev
+{
+    H handler_;
+    [[no_unique_address]] T transport_{};
+    using parent_type = bev;
+
+    // Wire handler callbacks to the underlying bufferevent
+    // proxy_call returns: (arg, event_cb, read_cb, write_cb)
+    // set_cb expects:     (read_cb, write_cb, event_cb, arg)
+    void wire() noexcept
     {
-        return bufferevent_get_output(handle());
+        if (handle())
+        {
+            auto t = proxy_call(handler_);
+            parent_type::set_cb(
+                std::get<2>(t),   // read_cb
+                std::get<3>(t),   // write_cb
+                std::get<1>(t),   // event_cb
+                std::get<0>(t));  // arg
+        }
     }
 
-    auto input_handle() const noexcept
+    void unwire() noexcept
     {
-        return bufferevent_get_input(handle());
+        if (handle())
+            parent_type::set_cb(nullptr, nullptr, nullptr, nullptr);
     }
 
-    queue_handle_type queue_handle() const noexcept
+public:
+    // --- Expose parent API ---
+    using parent_type::handle;
+    using parent_type::operator bufferevent_ptr;
+    using parent_type::operator bool;
+    using parent_type::ref;
+    using parent_type::input;
+    using parent_type::output;
+    using parent_type::input_handle;
+    using parent_type::output_handle;
+    using parent_type::input_buffer;
+    using parent_type::output_buffer;
+    using parent_type::queue_handle;
+    using parent_type::queue;
+    using parent_type::get_fd;
+    using parent_type::get_dns_error;
+    using parent_type::enable;
+    using parent_type::disable;
+    using parent_type::set_watermark;
+    using parent_type::get_max_to_read;
+    using parent_type::get_max_to_write;
+    using parent_type::lock;
+    using parent_type::unlock;
+    using parent_type::write;
+    using parent_type::read;
+    using parent_type::set_timeout;
+
+    // --- Construction / Destruction ---
+
+    basic_buffer_event()
+        requires (std::is_default_constructible_v<H> &&
+                  std::is_default_constructible_v<T>)
+    = default;
+
+    basic_buffer_event(const basic_buffer_event&) = delete;
+    basic_buffer_event& operator=(const basic_buffer_event&) = delete;
+
+    basic_buffer_event(basic_buffer_event&& that) noexcept
+        : parent_type(std::move(that))
+        , handler_(std::move(that.handler_))
+        , transport_(std::move(that.transport_))
     {
-        return bufferevent_get_base(handle());
+        wire();
     }
 
-    operator buffer_event_ptr() const noexcept
+    basic_buffer_event& operator=(basic_buffer_event&& that) noexcept
     {
-        return handle();
-    }    
-
-    auto input() const noexcept
-    {
-        return buffer_ref(input_handle());
+        if (this != &that)
+        {
+            unwire();
+            parent_type::operator=(std::move(that));
+            handler_ = std::move(that.handler_);
+            transport_ = std::move(that.transport_);
+            wire();
+        }
+        return *this;
     }
 
-    auto output() const noexcept
+    ~basic_buffer_event()
     {
-        return buffer_ref(output_handle());
+        if (handle())
+        {
+            unwire();
+            transport_.shutdown(handle());
+        }
     }
 
-    auto queue() const noexcept
+    // Create bufferevent via transport and wire handler
+    basic_buffer_event(queue_handle_type queue, H handler,
+        evutil_socket_t fd = -1, bev_flag opt = bev_close_on_free)
+        requires std::is_default_constructible_v<T>
+        : handler_(std::move(handler))
     {
-        return queue_handle();
+        parent_type::attach(transport_.create(queue, fd, opt));
+        wire();
     }
 
-    evutil_socket_t fd() const noexcept
+    // Create bufferevent via transport with explicit transport instance
+    basic_buffer_event(queue_handle_type queue, H handler,
+        T transport, evutil_socket_t fd = -1,
+        bev_flag opt = bev_close_on_free)
+        : handler_(std::move(handler))
+        , transport_(std::move(transport))
     {
-        return bufferevent_getfd(handle());
+        parent_type::attach(transport_.create(queue, fd, opt));
+        wire();
     }
 
-    int get_dns_error() const noexcept
+    // Attach existing bufferevent_ptr (takes ownership)
+    basic_buffer_event(bufferevent_ptr ptr, H handler)
+        requires std::is_default_constructible_v<T>
+        : handler_(std::move(handler))
     {
-        return bufferevent_socket_get_dns_error(handle());
+        parent_type::attach(ptr);
+        wire();
     }
 
-    void connect(const sockaddr* sa, ev_socklen_t len)
+    // Attach existing bufferevent_ptr with explicit transport
+    basic_buffer_event(bufferevent_ptr ptr, H handler, T transport)
+        : handler_(std::move(handler))
+        , transport_(std::move(transport))
     {
-        assert(sa);
-        detail::check_result("bufferevent_socket_connect",
-            bufferevent_socket_connect(handle(),
-                const_cast<sockaddr*>(sa), static_cast<int>(len)));
+        parent_type::attach(ptr);
+        wire();
+    }
+
+    // --- Attach / Release / Reset ---
+
+    void attach(bufferevent_ptr ptr) noexcept
+    {
+        parent_type::attach(ptr);
+        wire();
+    }
+
+    auto release() noexcept
+    {
+        unwire();
+        return parent_type::release();
+    }
+
+    void reset() noexcept
+    {
+        if (handle())
+        {
+            unwire();
+            transport_.shutdown(handle());
+        }
+        parent_type::reset();
+    }
+
+    // Create and attach via transport
+    void create(queue_handle_type queue,
+        evutil_socket_t fd = -1, bev_flag opt = bev_close_on_free)
+    {
+        parent_type::attach(transport_.create(queue, fd, opt));
+        wire();
+    }
+
+    // --- Configuration ---
+
+    void set(queue_handle_type queue)
+    {
+        parent_type::set(queue);
+    }
+
+    void set(evutil_socket_t fd)
+    {
+        parent_type::set(fd);
+    }
+
+    // --- Connect (delegated to transport) ---
+
+    void connect(const sockaddr* sa, int salen)
+    {
+        transport_.connect(assert_handle(), sa, salen);
     }
 
     void connect(dns_handle_type dns, int af,
         const std::string& hostname, int port)
     {
-        assert(dns);
-        detail::check_result("bufferevent_socket_connect_hostname",
-            bufferevent_socket_connect_hostname(handle(), dns,
-                af, hostname.c_str(), port));
+        transport_.connect(assert_handle(),
+            dns, af, hostname.c_str(), port);
     }
 
-    void connect(dns_handle_type dns, const std::string& hostname, int port)
+    void connect(dns_handle_type dns,
+        const std::string& hostname, int port)
     {
         connect(dns, AF_UNSPEC, hostname, port);
     }
 
-    void connect4(dns_handle_type dns, const std::string& hostname, int port)
+    void connect4(dns_handle_type dns,
+        const std::string& hostname, int port)
     {
         connect(dns, AF_INET, hostname, port);
     }
 
-    void connect6(dns_handle_type dns, const std::string& hostname, int port)
+    void connect6(dns_handle_type dns,
+        const std::string& hostname, int port)
     {
         connect(dns, AF_INET6, hostname, port);
     }
 
-    void enable(short event)
+    // --- Shutdown (delegated to transport) ---
+
+    void shutdown() noexcept
     {
-        detail::check_result("bufferevent_enable",
-            bufferevent_enable(handle(), event));
+        transport_.shutdown(handle());
     }
 
-    void disable(short event)
-    {
-        detail::check_result("bufferevent_disable",
-            bufferevent_disable(handle(), event));
-    }
-
-    void set_watermark(short events, std::size_t lowmark,
-                       std::size_t highmark) noexcept
-    {
-        bufferevent_setwatermark(handle(), events, lowmark, highmark);
-    }
-
-    ev_ssize_t get_max_to_read() const noexcept
-    {
-        return bufferevent_get_max_to_read(handle());
-    }
-
-    ev_ssize_t get_max_to_write() const noexcept
-    {
-        return bufferevent_get_max_to_write(handle());
-    }
-
-    void lock() noexcept
-    {
-        bufferevent_lock(handle());
-    }
-
-    void unlock() noexcept
-    {
-        bufferevent_unlock(handle());
-    }
+    // --- Sync (thread-safe access) ---
 
     template<typename F>
     void sync(F fn)
     {
-        std::lock_guard<buffer_event_base> l(*this);
-        fn(*this);
+        parent_type::lock();
+        try {
+            fn(*this);
+        }
+        catch (...) {
+            parent_type::unlock();
+            throw;
+        }
+        parent_type::unlock();
     }
 
-    void write(const void *data, std::size_t size)
+    // --- Handler access ---
+
+    H& handler() noexcept
     {
-        detail::check_result("bufferevent_write",
-            bufferevent_write(handle(), data, size));
+        return handler_;
     }
 
-    template<class Ref>
-    void write(basic_buffer<Ref> buf)
+    const H& handler() const noexcept
     {
-        detail::check_result("bufferevent_write_buffer",
-            bufferevent_write_buffer(handle(), buf));
+        return handler_;
     }
 
-    auto read()
+    // --- Transport access ---
+
+    T& transport() noexcept
     {
-        buffer result;
-        detail::check_result("bufferevent_read_buffer",
-            bufferevent_read_buffer(handle(), result));
-        return result;
+        return transport_;
     }
 
-    auto input_buffer() noexcept
+    const T& transport() const noexcept
     {
-        return buffer_ref{detail::check_pointer("bufferevent_get_input",
-            bufferevent_get_input(handle()))};
-    }
-
-    auto output_buffer() noexcept
-    {
-        return buffer_ref{detail::check_pointer("bufferevent_get_output",
-            bufferevent_get_output(handle()))};
-    }
-
-    // assign a bufferevent to a specific event_base.
-    // NOTE that only socket bufferevents support this function.
-    void set(queue_handle_type queue)
-    {
-        assert(queue);
-        detail::check_result("bufferevent_base_set",
-            bufferevent_base_set(queue, handle()));
-    }
-
-    void set(evutil_socket_t fd)
-    {
-        detail::check_result("bufferevent_setfd",
-            bufferevent_setfd(handle(), fd));
-    }
-
-    void set(bufferevent_data_cb rdfn, bufferevent_data_cb wrfn,
-        bufferevent_event_cb evfn, void *arg) noexcept
-    {
-        bufferevent_setcb(handle(), rdfn, wrfn, evfn, arg);
-    }
-
-    void set_timeout(timeval *timeout_read, timeval *timeout_write)
-    {
-        bufferevent_set_timeouts(handle(), timeout_read, timeout_write);
-    }    
-};
-
-} // namespace detail
-
-// Forward declarations
-template<class T>
-class basic_buffer_event;
-
-using buffer_event_ref = basic_buffer_event<buffer_event_ptr>;
-using buffer_event = basic_buffer_event<bev>;
-
-// Non-owning buffer event specialization (reference to existing bufferevent)
-template<>
-class basic_buffer_event<buffer_event_ptr> final
-    : public detail::buffer_event_base
-{
-    buffer_event_ptr handle_;
-    using this_type = basic_buffer_event<buffer_event_ptr>; 
-
-public:
-    // Default constructor (null reference)
-    basic_buffer_event() noexcept
-        : handle_(nullptr)
-    {
-    }
-    
-    // Constructor from raw pointer
-    explicit basic_buffer_event(buffer_event_ptr ptr) noexcept
-        : handle_(ptr)
-    {
-        assert(ptr);
-    }
-    
-    // Copy constructor and assignment (ref types can be copied)
-    basic_buffer_event(const basic_buffer_event& other) noexcept
-        : handle_(other.handle_)
-    {
-    }
-    
-    basic_buffer_event& operator=(const basic_buffer_event& other) noexcept
-    {
-        handle_ = other.handle_;
-        return *this;
-    }
-    
-    // Move constructor and assignment
-    basic_buffer_event(basic_buffer_event&& other) noexcept
-        : handle_(other.handle_)
-    {
-        other.handle_ = nullptr;
-    }
-    
-    basic_buffer_event& operator=(basic_buffer_event&& other) noexcept
-    {
-        handle_ = other.handle_;
-        other.handle_ = nullptr;
-        return *this;
-    }
-    
-    // Reset to different pointer
-    void reset(buffer_event_ptr ptr = nullptr) noexcept
-    {
-        handle_ = ptr;
-    }
-    
-    // buffer_event_base interface
-    buffer_event_ptr handle() const noexcept override
-    {
-        return handle_;
-    }
-    
-    // Check if valid
-    explicit operator bool() const noexcept
-    {
-        return handle_ != nullptr;
-    }
-    
-    // Get raw pointer
-    buffer_event_ptr get() const noexcept
-    {
-        return handle_;
-    }
-    
-    // Swap
-    void swap(basic_buffer_event& other) noexcept
-    {
-        std::swap(handle_, other.handle_);
-    }
-
-    buffer_event_ptr release() noexcept override
-    {
-        return std::exchange(handle_, nullptr);
+        return transport_;
     }
 };
-
-// Generic template for bev-derived types
-template<class T>
-class basic_buffer_event final
-    : public detail::buffer_event_base
-{
-    static_assert(std::is_base_of_v<bev, T>);
-    using bev_type = T;
-
-    bev_type bev_;
-    using this_type = basic_buffer_event<T>; 
-
-public:
-    // Default constructor
-    basic_buffer_event() = default;
-    
-    // Move constructor and assignment
-    basic_buffer_event(basic_buffer_event&&) = default;
-    basic_buffer_event& operator=(basic_buffer_event&&) = default;
-    
-    // No copy constructor/assignment (owning type)
-    basic_buffer_event(const basic_buffer_event&) = delete;
-    basic_buffer_event& operator=(const basic_buffer_event&) = delete;
-    
-    // Constructor from T (takes ownership)
-    explicit basic_buffer_event(T&& h) noexcept
-        : bev_(std::move(h))
-    {   }
-    
-    explicit basic_buffer_event(queue_handle_type queue, 
-        evutil_socket_t fd = -1, bev_flag opt = bev_close_on_free)
-        : bev_{queue, fd, opt}
-    {   }
-    
-    // Create from existing T
-    void create(T&& h) noexcept
-    {
-        bev_ = std::move(h);
-    }
-    
-    void create(queue_handle_type queue,
-        evutil_socket_t fd = -1, bev_flag opt = bev_close_on_free)
-    {
-        bev_ = bev{queue, fd, opt};
-    }
-    
-    // buffer_event_base interface
-    buffer_event_ptr handle() const noexcept override
-    {
-        return bev_.handle();
-    }
-    
-    // Check if valid
-    explicit operator bool() const noexcept
-    {
-        return static_cast<bool>(bev_);
-    }
-    
-    // Close/reset
-    void close() noexcept
-    {
-        bev_.reset();
-    }
-    
-    // Legacy alias for close()
-    void destroy() noexcept
-    {
-        close();
-    }
-    
-    // Convert to ref
-    explicit operator buffer_event_ref() const noexcept
-    {
-        return ref();
-    }
-    
-    buffer_event_ref ref() const noexcept
-    {
-        return buffer_event_ref{handle()};
-    }
-    
-    // Release ownership
-    buffer_event_ptr release() noexcept override
-    {
-        return bev_.release();
-    }
-    
-    // Swap
-    void swap(basic_buffer_event& other) noexcept
-    {
-        bev_.swap(other.bev_);
-    }
-};
-
-// Free functions for swap (ADL)
-template<class T>
-inline void swap(basic_buffer_event<T>& a, 
-    basic_buffer_event<T>& b) noexcept
-{
-    a.swap(b);
-}
-
-static inline void swap(basic_buffer_event<buffer_event_ptr>& a, 
-    basic_buffer_event<buffer_event_ptr>& b) noexcept
-{
-    a.swap(b);
-}
 
 } // namespace e4pp
