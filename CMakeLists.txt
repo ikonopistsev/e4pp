@@ -1,52 +1,91 @@
-cmake_minimum_required(VERSION 3.18)
+cmake_minimum_required(VERSION 3.20)
 
-project(e4pp VERSION 1.0.1 LANGUAGES CXX)
+project(e4pp VERSION 0.3.0 LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
 
-add_library(e4pp INTERFACE) 
+# ====================== Основная библиотека ======================
 
-target_include_directories(e4pp INTERFACE 
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> 
-    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+add_library(e4pp INTERFACE)
+add_library(e4pp::event ALIAS e4pp)
+add_library(E4PP::e4pp ALIAS e4pp)
 
-# i don't know for what
-# add_library(e4pp::e4pp ALIAS e4pp)
+set_target_properties(e4pp PROPERTIES
+    EXPORT_NAME event
+)
+
+target_include_directories(e4pp INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+
+target_compile_features(e4pp INTERFACE cxx_std_20)
+
+# ====================== Опции ======================
 
 option(E4PP_BUILD_EXAMPLES "build examples" OFF)
-option(E4PP_STATIC_LIBEVENT "e4pp static libevent" OFF)
-option(E4PP_WITH_PRIVATE "build private example" OFF)
+option(E4PP_STATIC_LIBEVENT "build libevent as static" OFF)
+option(E4PP_WITH_PRIVATE "build private examples" OFF)
+
+# ====================== Примеры и зависимости ======================
 
 if (E4PP_BUILD_EXAMPLES)
     add_subdirectory(ext/wslay)
+
     if (E4PP_STATIC_LIBEVENT)
-        set(EVENT__LIBRARY_TYPE "STATIC" CACHE STRING "libevent static")
-        set(EVENT__DISABLE_DEBUG_MODE ON CACHE BOOL "libevent no debug")
-        set(EVENT__DISABLE_BENCHMARK ON CACHE BOOL "libevent no benchmark")
-        set(EVENT__DISABLE_MBEDTLS ON CACHE BOOL "libevent no mbedtls")
-        set(EVENT__DISABLE_TESTS ON CACHE BOOL "libevent no tests")
-        set(EVENT__DISABLE_SAMPLES ON CACHE BOOL "libevent no samples")
-        set(EVENT__DISABLE_REGRESS ON CACHE BOOL "libevent no regress")
-        set(EVENT__DOXYGEN OFF CACHE BOOL "libevent no doxygen")
+        set(EVENT__LIBRARY_TYPE "STATIC" CACHE STRING "")
+        set(EVENT__DISABLE_DEBUG_MODE ON CACHE BOOL "")
+        set(EVENT__DISABLE_BENCHMARK ON CACHE BOOL "")
+        set(EVENT__DISABLE_MBEDTLS ON CACHE BOOL "")
+        set(EVENT__DISABLE_TESTS ON CACHE BOOL "")
+        set(EVENT__DISABLE_SAMPLES ON CACHE BOOL "")
+        set(EVENT__DISABLE_REGRESS ON CACHE BOOL "")
+        set(EVENT__DOXYGEN OFF CACHE BOOL "")
         add_subdirectory(ext/libevent)
     endif()
+
     add_subdirectory(example)
 endif()
 
-# Installation only when this project is configured standalone.
-if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-    include(GNUInstallDirs)
+# ====================== Установка и Package Config ======================
+
+if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR OR PULSEMOU_WITH_BUNDLED_E4PP)
 
     install(TARGETS e4pp
         EXPORT e4ppTargets
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
-
-    install(
-        DIRECTORY include/
-        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+        INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+        COMPONENT e4pp_Development
     )
 
-    include(CPack)
+    install(DIRECTORY include/e4pp/
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/e4pp
+        COMPONENT e4pp_Development
+    )
+
+    configure_package_config_file(
+        ${CMAKE_CURRENT_SOURCE_DIR}/e4pp-config.cmake.in
+        ${CMAKE_CURRENT_BINARY_DIR}/e4pp-config.cmake
+        INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/e4pp
+    )
+
+    write_basic_package_version_file(
+        ${CMAKE_CURRENT_BINARY_DIR}/e4pp-config-version.cmake
+        VERSION ${PROJECT_VERSION}
+        COMPATIBILITY SameMajorVersion
+    )
+
+    install(FILES
+        ${CMAKE_CURRENT_BINARY_DIR}/e4pp-config.cmake
+        ${CMAKE_CURRENT_BINARY_DIR}/e4pp-config-version.cmake
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/e4pp
+        COMPONENT e4pp_Development
+    )
+
+    install(EXPORT e4ppTargets
+        FILE e4pp-targets.cmake
+        NAMESPACE e4pp::
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/e4pp
+        COMPONENT e4pp_Development
+    )
 endif()
