@@ -8,12 +8,7 @@ include(CMakePackageConfigHelpers)
 # ====================== Основная библиотека ======================
 
 add_library(e4pp INTERFACE)
-add_library(e4pp::event ALIAS e4pp)
 add_library(E4PP::e4pp ALIAS e4pp)
-
-set_target_properties(e4pp PROPERTIES
-    EXPORT_NAME event
-)
 
 target_include_directories(e4pp INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -54,7 +49,6 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR OR PULSEMOU_WITH_BUNDLED_
 
     install(TARGETS e4pp
         EXPORT e4ppTargets
-        INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
         COMPONENT e4pp_Development
     )
 
@@ -84,7 +78,7 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR OR PULSEMOU_WITH_BUNDLED_
 
     install(EXPORT e4ppTargets
         FILE e4pp-targets.cmake
-        NAMESPACE e4pp::
+        NAMESPACE E4PP::
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/e4pp
         COMPONENT e4pp_Development
     )
