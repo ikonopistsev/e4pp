@@ -2,6 +2,7 @@
 
 #include "e4pp/buffer.hpp"
 //#include "e4pp/buffer_event.hpp"
+#include <event2/bufferevent.h>
 #include <functional>
 
 struct evconnlistener;

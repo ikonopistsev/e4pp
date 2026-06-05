@@ -364,7 +364,6 @@ inline auto proxy_call(request_fun& fn, request_err_fun& err_fn)
                 return;
             auto pair = static_cast<std::tuple<request_fun*, request_err_fun*>*>(arg);
             auto fn = std::get<0>(*pair);
-            auto err_fn = std::get<1>(*pair);
             try {
                 (*fn)(request_ref{req});
             }
@@ -445,7 +444,7 @@ request create_request(request_fn<T>& cb)
 }
 
 // Helper functions for creating requests
-request create_request(detail::request_native_fn fn, void *arg)
+inline request create_request(detail::request_native_fn fn, void *arg)
 {
     return request{+fn, arg};
 }
