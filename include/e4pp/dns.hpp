@@ -7,16 +7,29 @@ namespace e4pp {
 
 using dns_handle_type = evdns_base*;
 
-using dns_flag = detail::ev_mask_flag<evdns_base,
-    EVDNS_BASE_INITIALIZE_NAMESERVERS|EVDNS_BASE_DISABLE_WHEN_INACTIVE|
-    EVDNS_BASE_NAMESERVERS_NO_DEFAULT>;
+enum dns_flag_value {
+    dns_initialize_nameservers_value = EVDNS_BASE_INITIALIZE_NAMESERVERS,
+    dns_disable_when_inactive_value = EVDNS_BASE_DISABLE_WHEN_INACTIVE,
+#ifdef EVDNS_BASE_NAMESERVERS_NO_DEFAULT
+    dns_nameservers_no_default_value = EVDNS_BASE_NAMESERVERS_NO_DEFAULT,
+    dns_flag_mask = dns_initialize_nameservers_value|
+        dns_disable_when_inactive_value|dns_nameservers_no_default_value
+#else
+    dns_flag_mask = dns_initialize_nameservers_value|
+        dns_disable_when_inactive_value
+#endif
+};
 
-constexpr detail::ev_flag_tag<evdns_base, EVDNS_BASE_INITIALIZE_NAMESERVERS>
+using dns_flag = detail::ev_mask_flag<evdns_base, dns_flag_mask>;
+
+constexpr detail::ev_flag_tag<evdns_base, dns_initialize_nameservers_value>
     dns_initialize_nameservers{};
-constexpr detail::ev_flag_tag<evdns_base, EVDNS_BASE_DISABLE_WHEN_INACTIVE>
+constexpr detail::ev_flag_tag<evdns_base, dns_disable_when_inactive_value>
     dns_disable_when_inactive{};
-constexpr detail::ev_flag_tag<evdns_base, EVDNS_BASE_NAMESERVERS_NO_DEFAULT>
+#ifdef EVDNS_BASE_NAMESERVERS_NO_DEFAULT
+constexpr detail::ev_flag_tag<evdns_base, dns_nameservers_no_default_value>
     dns_nameservers_no_default{};
+#endif
 constexpr auto dns_default{dns_initialize_nameservers|dns_disable_when_inactive};
 
 class dns final
