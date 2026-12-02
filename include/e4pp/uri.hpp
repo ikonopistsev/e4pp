@@ -33,16 +33,18 @@ public:
     uri(uri&&) = default;
     uri& operator=(uri&&) = default;
 
-    explicit uri(const char *source_uri)
-        : handle_{detail::check_pointer("evhttp_uri_parse",
-            evhttp_uri_parse(source_uri))}
+    explicit uri(const char* source_uri)
     {
-        assert(source_uri);
+        if (!source_uri) throw std::invalid_argument("null URI");
+        handle_.reset(detail::check_pointer("invalid URI", evhttp_uri_parse(source_uri)));
     }
 
-    explicit uri(const std::string& source_uri)
-        : uri{source_uri.c_str()}
-    {   }
+    explicit uri(std::string_view value)
+    {
+        if (value.find('\0') != npos) throw std::invalid_argument("NUL in URI");
+        const std::string source(value);
+        handle_.reset(detail::check_pointer("invalid URI", evhttp_uri_parse(source.c_str())));
+    }
 
     handle_type handle() const noexcept
     {
@@ -97,24 +99,24 @@ public:
         return (rc) ? sv{rc} : sv{};
     }
 
-    std::string full_path() const noexcept 
+    std::string request_target() const
     {
-        auto rc = std::string{path()};
-        if (rc.empty())
-            return rc;
-        auto q = query();
-        if (!q.empty())
-        {
-            rc += '&';
-            rc += q;
-        }           
-        auto f = fragment();
-        if (!f.empty())
-        {
-            rc += '#';
-            rc += f;
+        std::string result(path().empty() ? std::string_view("/") : path());
+        if (auto* q = evhttp_uri_get_query(handle())) {
+            result += '?';
+            result += q;
         }
-        return rc;
+        return result;
+    }
+
+    std::string full_path() const
+    {
+        auto result = request_target();
+        if (auto* f = evhttp_uri_get_fragment(handle())) {
+            result += '#';
+            result += f;
+        }
+        return result;
     }
 
     std::string_view rpath() const noexcept
